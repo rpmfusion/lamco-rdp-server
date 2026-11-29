@@ -12,7 +12,7 @@ Name:           lamco-rdp-server
 # restore-token scoping keys on.
 %global unitname app-io.lamco.rdp-server
 Version:        1.4.6
-Release:        2%{?dist}
+Release:        3%{?dist}
 Summary:        Wayland RDP server for Linux desktop sharing with GUI
 
 # Why RPM Fusion nonfree: BUSL-1.1 is not an OSI-approved open source license.
@@ -1085,11 +1085,16 @@ export CARGO_TARGET_DIR="$PWD/target"
 # of runtime performance. No features are affected.
 export CARGO_PROFILE_RELEASE_LTO=thin
 export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=4
+# Koji builders range from under 4 GB to 39 GB. On the small ones one compile at a time:
+# 1.4.6's library compile was killed on a 3.8 GB x86_64 builder running four, and on the
+# 3.9 GB ppc64le ones, which have no swap, even alone.
+if [ "$(awk '/MemTotal/{print int($2/1048576)}' /proc/meminfo)" -lt 8 ]; then
+    export CARGO_BUILD_JOBS=1
+fi
 %ifarch ppc64le
 export CARGO_PROFILE_RELEASE_LTO=off
-# ppc64le builders have 4 GB and no swap: With two compiles at once,
-# 1.4.6-1 ran out of memory there on el10.
-export CARGO_BUILD_JOBS=1
+# Less optimization needs less LLVM memory; it's what fits the ppc64le builders.
+export CARGO_PROFILE_RELEASE_OPT_LEVEL=1
 %endif
 
 # Build release binaries (server + GUI).
@@ -1187,6 +1192,10 @@ exit 0
 %{_datadir}/icons/hicolor/*/apps/io.lamco.rdp-server.png
 
 %changelog
+* Sun Nov 29 2026 Greg Lamberson <greg@lamco.io> - 1.4.6-3
+- Build with one cargo job on any builder under 8 GB, and at opt-level 1 on ppc64le
+  (1.4.6-2 still ran out of memory on el10 ppc64le, and on a 3.8 GB rawhide x86_64 builder)
+
 * Sun Nov 29 2026 Greg Lamberson <greg@lamco.io> - 1.4.6-2
 - Build with one cargo job on ppc64le (4 GB builders, no swap; 1.4.6-1 ran out of memory on el10)
 
