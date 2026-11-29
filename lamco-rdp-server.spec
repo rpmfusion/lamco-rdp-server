@@ -12,7 +12,7 @@ Name:           lamco-rdp-server
 # restore-token scoping keys on.
 %global unitname app-io.lamco.rdp-server
 Version:        1.4.6
-Release:        4%{?dist}
+Release:        5%{?dist}
 Summary:        Wayland RDP server for Linux desktop sharing with GUI
 
 # Why RPM Fusion nonfree: BUSL-1.1 is not an OSI-approved open source license.
@@ -39,6 +39,10 @@ Source0:        https://github.com/lamco-admin/lamco-rdp-server/releases/downloa
 %ifarch ppc64le
 %global rustflags_debuginfo 0
 %global rustflags_codegen_units 256
+# Fedora's RUSTFLAGS carry -Copt-level too, after the Cargo profile, so the profile's opt-level 1
+# below never applied here: 1.4.6-3 and -4 compiled the library at 3 and ran out of memory on
+# the 3.9 GB, swapless ppc64le builders. This is the setting Fedora reads.
+%global rustflags_opt_level 1
 %global debug_package %{nil}
 %endif
 
@@ -1097,7 +1101,7 @@ if [ "$(awk '/MemTotal/{print int($2/1048576)}' /proc/meminfo)" -lt 8 ]; then
 fi
 %ifarch ppc64le
 export CARGO_PROFILE_RELEASE_LTO=off
-# Less optimization needs less LLVM memory; it's what fits the ppc64le builders.
+# Less optimization needs less LLVM memory; it's what fits the ppc64le builders (EL reads this; Fedora reads rustflags_opt_level above).
 export CARGO_PROFILE_RELEASE_OPT_LEVEL=1
 # EL doesn't export RUSTFLAGS, so the profile's codegen units apply there: split as finely
 # as rustflags_codegen_units does on Fedora (1.4.6-3 was killed at 4 on el10's 3.9 GB builder).
@@ -1199,6 +1203,10 @@ exit 0
 %{_datadir}/icons/hicolor/*/apps/io.lamco.rdp-server.png
 
 %changelog
+* Sun Nov 29 2026 Greg Lamberson <greg@lamco.io> - 1.4.6-5
+- Set rustflags_opt_level 1 on ppc64le: Fedora's RUSTFLAGS overrode the Cargo profile's opt-level,
+  so ppc64le still compiled at 3 and ran out of memory on f43 and f44
+
 * Sun Nov 29 2026 Greg Lamberson <greg@lamco.io> - 1.4.6-4
 - Build with 16 codegen units (the RUSTFLAGS default of 1 put the library in one LLVM module),
   and 256 on ppc64le through the Cargo profile too, which EL uses (1.4.6-3 still ran out of
