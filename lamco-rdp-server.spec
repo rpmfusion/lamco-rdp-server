@@ -12,7 +12,7 @@ Name:           lamco-rdp-server
 # restore-token scoping keys on.
 %global unitname app-io.lamco.rdp-server
 Version:        1.4.6
-Release:        1%{?dist}
+Release:        2%{?dist}
 Summary:        Wayland RDP server for Linux desktop sharing with GUI
 
 # Why RPM Fusion nonfree: BUSL-1.1 is not an OSI-approved open source license.
@@ -1087,6 +1087,9 @@ export CARGO_PROFILE_RELEASE_LTO=thin
 export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=4
 %ifarch ppc64le
 export CARGO_PROFILE_RELEASE_LTO=off
+# ppc64le builders have 4 GB and no swap: With two compiles at once,
+# 1.4.6-1 ran out of memory there on el10.
+export CARGO_BUILD_JOBS=1
 %endif
 
 # Build release binaries (server + GUI).
@@ -1184,6 +1187,9 @@ exit 0
 %{_datadir}/icons/hicolor/*/apps/io.lamco.rdp-server.png
 
 %changelog
+* Sun Nov 29 2026 Greg Lamberson <greg@lamco.io> - 1.4.6-2
+- Build with one cargo job on ppc64le (4 GB builders, no swap; 1.4.6-1 ran out of memory on el10)
+
 * Sun Nov 29 2026 Greg Lamberson <greg@lamco.io> - 1.4.6-1
 - New upstream release 1.4.6
 - License: this version's Change Date is 2029-12-01
