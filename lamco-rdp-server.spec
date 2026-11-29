@@ -12,7 +12,7 @@ Name:           lamco-rdp-server
 # restore-token scoping keys on.
 %global unitname app-io.lamco.rdp-server
 Version:        1.4.6
-Release:        3%{?dist}
+Release:        4%{?dist}
 Summary:        Wayland RDP server for Linux desktop sharing with GUI
 
 # Why RPM Fusion nonfree: BUSL-1.1 is not an OSI-approved open source license.
@@ -33,6 +33,9 @@ Source0:        https://github.com/lamco-admin/lamco-rdp-server/releases/downloa
 # the same); ppc64le is tighter still, so drop it to 0, split codegen to 256,
 # disable the debug subpackage, and turn LTO off (in %build below).
 %global rustflags_debuginfo 1
+# The RUSTFLAGS default of one codegen unit put the whole library in one LLVM module, which
+# a 3.8 GB x86_64 builder couldn't hold even compiling alone (1.4.6-3). 16 splits it.
+%global rustflags_codegen_units 16
 %ifarch ppc64le
 %global rustflags_debuginfo 0
 %global rustflags_codegen_units 256
@@ -1079,7 +1082,8 @@ export CARGO_TARGET_DIR="$PWD/target"
 
 # Override release profile for distro build constraints:
 # - Thin LTO instead of fat: reduces peak memory from ~10GB to ~4GB
-# - codegen-units=4: allows parallel codegen, reduces build time
+# - codegen-units=4: allows parallel codegen, reduces build time (on Fedora the RUSTFLAGS
+#   value from rustflags_codegen_units, set above, takes precedence)
 # Upstream Cargo.toml uses lto=true/codegen-units=1 for maximum optimization;
 # these overrides adapt for mock/koji resource limits while preserving >96%
 # of runtime performance. No features are affected.
@@ -1095,6 +1099,9 @@ fi
 export CARGO_PROFILE_RELEASE_LTO=off
 # Less optimization needs less LLVM memory; it's what fits the ppc64le builders.
 export CARGO_PROFILE_RELEASE_OPT_LEVEL=1
+# EL doesn't export RUSTFLAGS, so the profile's codegen units apply there: split as finely
+# as rustflags_codegen_units does on Fedora (1.4.6-3 was killed at 4 on el10's 3.9 GB builder).
+export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=256
 %endif
 
 # Build release binaries (server + GUI).
@@ -1192,6 +1199,11 @@ exit 0
 %{_datadir}/icons/hicolor/*/apps/io.lamco.rdp-server.png
 
 %changelog
+* Sun Nov 29 2026 Greg Lamberson <greg@lamco.io> - 1.4.6-4
+- Build with 16 codegen units (the RUSTFLAGS default of 1 put the library in one LLVM module),
+  and 256 on ppc64le through the Cargo profile too, which EL uses (1.4.6-3 still ran out of
+  memory on a 3.8 GB f45 x86_64 builder and on el10 ppc64le)
+
 * Sun Nov 29 2026 Greg Lamberson <greg@lamco.io> - 1.4.6-3
 - Build with one cargo job on any builder under 8 GB, and at opt-level 1 on ppc64le
   (1.4.6-2 still ran out of memory on el10 ppc64le, and on a 3.8 GB rawhide x86_64 builder)
