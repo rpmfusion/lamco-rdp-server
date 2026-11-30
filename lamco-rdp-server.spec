@@ -12,7 +12,7 @@ Name:           lamco-rdp-server
 # restore-token scoping keys on.
 %global unitname app-io.lamco.rdp-server
 Version:        1.4.6
-Release:        6%{?dist}
+Release:        7%{?dist}
 Summary:        Wayland RDP server for Linux desktop sharing with GUI
 
 # Why RPM Fusion nonfree: BUSL-1.1 is not an OSI-approved open source license.
@@ -31,26 +31,15 @@ Source0:        https://github.com/lamco-admin/lamco-rdp-server/releases/downloa
 # functional change.
 Patch0:         %{name}-1.4.6-gui-in-binary.patch
 
-# Large Rust GUI binary (~900 crates, iced/wgpu). Fedora's %build exports
-# %build_rustflags (-Cdebuginfo=2 -Ccodegen-units=1); RUSTFLAGS codegen-units
-# overrides the Cargo profile (rust-lang/rust#53658), so the defaults peak past
-# builder RAM and OOM (SIGKILL) at codegen/link, even on x86_64 when the builder
-# is busy. Reduce debuginfo to line-tables on ALL arches for headroom (uv does
-# the same); ppc64le is tighter still, so drop it to 0, split codegen to 256,
-# disable the debug subpackage, and turn LTO off (in %build below).
-# Since 1.4.6 these cover the back end only: The peak is rustc's front end in the library, which
-# only a smaller crate lowers (Patch0).
-%global rustflags_debuginfo 1
-# The RUSTFLAGS default of one codegen unit put the whole library in one LLVM module, which
-# a 3.8 GB x86_64 builder couldn't hold even compiling alone (1.4.6-3). 16 splits it.
-%global rustflags_codegen_units 16
+# Large Rust GUI binary (~900 crates, iced/wgpu). Since 1.4.6-7 it builds in RPM Fusion's
+# powerbuilder channel, so x86_64 and aarch64 use Fedora's default Rust flags. The ppc64le
+# builders are still 3.9 GB with no swap: There the library compile needs debuginfo 0 and 256
+# codegen units (set through these macros, because Fedora's RUSTFLAGS override the Cargo
+# profile), LTO off (in %build below) and no debug subpackage. Patch0 keeps the compile's
+# front-end peak under what they have free.
 %ifarch ppc64le
 %global rustflags_debuginfo 0
 %global rustflags_codegen_units 256
-# Fedora's RUSTFLAGS carry -Copt-level too, after the Cargo profile, so the profile's opt-level 1
-# below never applied here: 1.4.6-3 and -4 compiled the library at 3 and ran out of memory on
-# the 3.9 GB, swapless ppc64le builders. This is the setting Fedora reads.
-%global rustflags_opt_level 1
 %global debug_package %{nil}
 %endif
 
@@ -1095,24 +1084,19 @@ export CARGO_TARGET_DIR="$PWD/target"
 # Override release profile for distro build constraints:
 # - Thin LTO instead of fat: reduces peak memory from ~10GB to ~4GB
 # - codegen-units=4: allows parallel codegen, reduces build time (on Fedora the RUSTFLAGS
-#   value from rustflags_codegen_units, set above, takes precedence)
+#   value takes precedence)
 # Upstream Cargo.toml uses lto=true/codegen-units=1 for maximum optimization;
 # these overrides adapt for mock/koji resource limits while preserving >96%
 # of runtime performance. No features are affected.
 export CARGO_PROFILE_RELEASE_LTO=thin
 export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=4
-# Koji builders range from under 4 GB to 39 GB. On the small ones one compile at a time:
-# 1.4.6's library compile was killed on a 3.8 GB x86_64 builder running four, and on the
-# 3.9 GB ppc64le ones, which have no swap, even alone.
-if [ "$(awk '/MemTotal/{print int($2/1048576)}' /proc/meminfo)" -lt 8 ]; then
-    export CARGO_BUILD_JOBS=1
-fi
+# One compile per 3.5 GB of builder memory, so the 3.9 GB ppc64le builders run one at a time and
+# the bigger builders keep their own job count (cargo gets it through %{?_smp_mflags}).
+%constrain_build -m 3500
 %ifarch ppc64le
 export CARGO_PROFILE_RELEASE_LTO=off
-# Less optimization needs less LLVM memory; it's what fits the ppc64le builders (EL reads this; Fedora reads rustflags_opt_level above).
-export CARGO_PROFILE_RELEASE_OPT_LEVEL=1
-# EL doesn't export RUSTFLAGS, so the profile's codegen units apply there: split as finely
-# as rustflags_codegen_units does on Fedora (1.4.6-3 was killed at 4 on el10's 3.9 GB builder).
+# EL doesn't export RUSTFLAGS, so the profile's codegen units apply there: Split as finely as
+# rustflags_codegen_units does on Fedora.
 export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=256
 %endif
 
@@ -1120,7 +1104,7 @@ export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=256
 # vsock + websocket activate the AF_VSOCK (Hyper-V Enhanced
 # Session Mode) and WebSocket+RDCleanPath transport listeners introduced
 # in v1.4.4 — pure Rust additions, no extra system-library BuildRequires.
-cargo build --release --offline --features "default,vaapi,nvenc,vulkan-video,gui,vsock,websocket"
+cargo build %{?_smp_mflags} --release --offline --features "default,vaapi,nvenc,vulkan-video,gui,vsock,websocket"
 
 %install
 install -Dm755 target/release/%{name} %{buildroot}%{_bindir}/%{name}
@@ -1211,6 +1195,10 @@ exit 0
 %{_datadir}/icons/hicolor/*/apps/io.lamco.rdp-server.png
 
 %changelog
+* Mon Nov 30 2026 Greg Lamberson <greg@lamco.io> - 1.4.6-7
+- Build with the default Rust flags on x86_64 and aarch64 (powerbuilder channel), keep the
+  memory settings on ppc64le only, and let %%constrain_build set the job count
+
 * Sun Nov 29 2026 Greg Lamberson <greg@lamco.io> - 1.4.6-6
 - Compile the GUI in its binary, not in the library (upstream 5d4ad5c01): The library's
   compile peaked at 3.4 GiB on EL10's rustc 1.97.1, more than the ppc64le builders have free,
