@@ -12,7 +12,7 @@ Name:           lamco-rdp-server
 # restore-token scoping keys on.
 %global unitname app-io.lamco.rdp-server
 Version:        1.4.6
-Release:        5%{?dist}
+Release:        6%{?dist}
 Summary:        Wayland RDP server for Linux desktop sharing with GUI
 
 # Why RPM Fusion nonfree: BUSL-1.1 is not an OSI-approved open source license.
@@ -24,6 +24,12 @@ Summary:        Wayland RDP server for Linux desktop sharing with GUI
 License:        0BSD AND Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND BSD-1-Clause AND BSD-2-Clause AND BSD-3-Clause AND BSL-1.0 AND BUSL-1.1 AND CC0-1.0 AND GPL-2.0-only AND ISC AND LGPL-2.1-or-later AND MIT AND MIT-0 AND MIT-CMU AND MPL-2.0 AND NCSA AND OpenSSL AND Unicode-3.0 AND Unlicense AND Zlib
 URL:            https://www.lamco.ai/products/lamco-rdp-server/
 Source0:        https://github.com/lamco-admin/lamco-rdp-server/releases/download/v%{version}/%{name}-%{version}.tar.xz
+# The GUI compiles in its binary, not in the library (upstream 5d4ad5c01 on release/1.4, in the
+# source from 1.4.7; drop this patch then). With the GUI inside, the library's compile peaked at
+# 3.4 GiB in rustc's front end on EL10's rustc 1.97.1, more than the 3.9 GiB, no-swap ppc64le
+# builders have free, and el10 ppc64le was killed in it on every attempt. Now 3.1 GiB. No
+# functional change.
+Patch0:         %{name}-1.4.6-gui-in-binary.patch
 
 # Large Rust GUI binary (~900 crates, iced/wgpu). Fedora's %build exports
 # %build_rustflags (-Cdebuginfo=2 -Ccodegen-units=1); RUSTFLAGS codegen-units
@@ -32,6 +38,8 @@ Source0:        https://github.com/lamco-admin/lamco-rdp-server/releases/downloa
 # is busy. Reduce debuginfo to line-tables on ALL arches for headroom (uv does
 # the same); ppc64le is tighter still, so drop it to 0, split codegen to 256,
 # disable the debug subpackage, and turn LTO off (in %build below).
+# Since 1.4.6 these cover the back end only: The peak is rustc's front end in the library, which
+# only a smaller crate lowers (Patch0).
 %global rustflags_debuginfo 1
 # The RUSTFLAGS default of one codegen unit put the whole library in one LLVM module, which
 # a 3.8 GB x86_64 builder couldn't hold even compiling alone (1.4.6-3). 16 splits it.
@@ -1077,7 +1085,7 @@ Features:
 - Full-featured configuration GUI (10-tab interface)
 
 %prep
-%setup -q
+%autosetup -p1
 
 %build
 # Use vendored dependencies (tarball includes vendor/ and .cargo/config.toml)
@@ -1203,6 +1211,11 @@ exit 0
 %{_datadir}/icons/hicolor/*/apps/io.lamco.rdp-server.png
 
 %changelog
+* Sun Nov 29 2026 Greg Lamberson <greg@lamco.io> - 1.4.6-6
+- Compile the GUI in its binary, not in the library (upstream 5d4ad5c01): The library's
+  compile peaked at 3.4 GiB on EL10's rustc 1.97.1, more than the ppc64le builders have free,
+  and el10 ppc64le was killed in it on every attempt. Now 3.1 GiB. No functional change
+
 * Sun Nov 29 2026 Greg Lamberson <greg@lamco.io> - 1.4.6-5
 - Set rustflags_opt_level 1 on ppc64le: Fedora's RUSTFLAGS overrode the Cargo profile's opt-level,
   so ppc64le still compiled at 3 and ran out of memory on f43 and f44
