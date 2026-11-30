@@ -1,0 +1,100 @@
+From 5d4ad5c01a4b059b840018b34a9a4b61ddbca0d3 Mon Sep 17 00:00:00 2001
+From: lamco-office <office@lamco.io>
+Date: Sun, 29 Nov 2026 19:09:40 -0600
+Subject: [PATCH] refactor(gui): Compile the GUI in its binary, not in the
+ library
+
+RPM Fusion's ppc64le builders have 3.9 GiB and no swap, with 3.2 to 3.3
+GiB free when a task starts. In 1.4.6 the library's compile outgrew that:
+3.40 GiB on EL10's rustc 1.97.1, against 2.88 GiB for 1.4.5, and el10
+ppc64le was killed in it on every attempt. The peak is in rustc's front
+end (macro expansion, type and borrow checking, the rlib's metadata), so
+opt-level, LTO, debuginfo and codegen units no longer reach it. A smaller
+crate does.
+
+The GUI is 16,000 lines nothing else uses, so the lamco-rdp-server-gui
+binary now declares the module itself and imports the library modules
+the GUI's paths name. The library's compile peaks at 3.10 GiB and the
+GUI binary's at 1.13 GB. No functional change.
+
+The module is pub at the binary's root so unreachable_pub and dead_code
+treat its items as they did in the library, and the GUI's tests get the
+library's test-only unwrap_used relaxation as a scoped expect. Those
+tests now run in the binary's target, so scripts/test.sh runs --bins too.
+---
+ src/gui/main.rs    | 20 ++++++++++++++++++--
+ src/gui/message.rs |  3 ++-
+ src/lib.rs         |  6 +++---
+ 3 files changed, 23 insertions(+), 6 deletions(-)
+
+diff --git a/src/gui/main.rs b/src/gui/main.rs
+index b2c217576..27f06ea48 100644
+--- a/src/gui/main.rs
++++ b/src/gui/main.rs
+@@ -12,13 +12,29 @@
+ 
+ use std::{env, os::unix::process::CommandExt, panic, process::Command};
+ 
++use gui::app::ConfigGuiApp;
+ use iced::{Font, Size};
++use lamco_rdp_server::capabilities::{Capabilities, RenderingRecommendation};
++// The GUI module's crate:: paths to library modules resolve through these imports.
+ use lamco_rdp_server::{
+-    capabilities::{Capabilities, RenderingRecommendation},
+-    gui::app::ConfigGuiApp,
++    build_info, config, egfx, performance, runtime, security, server, session, third_party,
+ };
+ use tracing::{error, info, warn};
+ 
++// The GUI module is compiled in this binary rather than in the library, so no one rustc process
++// holds both. The library's compile then peaks at 3.1 GiB instead of 3.4 GiB (rustc 1.97.1),
++// which fits RPM Fusion's 3.9 GiB ppc64le builders, and this binary's at 1.1 GiB. Measurements:
++// lamco-admin pipelines/lamco-rdp-server/BUILD-MEMORY-PROFILE.md.
++//
++// `pub` keeps the module's items reachable, as they were in the library, so unreachable_pub and
++// dead_code judge them as before. The test relaxation matches the library's crate root.
++#[path = "mod.rs"]
++#[cfg_attr(
++    test,
++    expect(clippy::unwrap_used, reason = "a panic is a test's failure signal")
++)]
++pub mod gui;
++
+ /// Professional sans-serif font for the UI
+ /// Liberation Sans is similar to Arial/Helvetica and widely available on Linux
+ const FONT: Font = Font::with_name("Liberation Sans");
+diff --git a/src/gui/message.rs b/src/gui/message.rs
+index fd82719ff..36e07053a 100644
+--- a/src/gui/message.rs
++++ b/src/gui/message.rs
+@@ -618,8 +618,9 @@ impl std::fmt::Display for MultimonPreset {
+ 
+ #[cfg(test)]
+ mod preset_tests {
++    use lamco_rdp_server::clipboard::type_filter::{Kind, TypeFilter};
++
+     use super::ClipboardPreset;
+-    use crate::clipboard::type_filter::{Kind, TypeFilter};
+ 
+     #[test]
+     fn presets_admit_only_their_kinds() {
+diff --git a/src/lib.rs b/src/lib.rs
+index 86cb758f6..a36e1a32a 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -66,9 +66,9 @@ pub mod egfx;
+ /// Mutter Direct D-Bus API — bypasses XDG Portal on GNOME 42+ (non-sandboxed only).
+ pub mod mutter;
+ 
+-/// GUI configuration interface (iced framework). Requires the `gui` feature.
+-#[cfg(feature = "gui")]
+-pub mod gui;
++// The GUI (src/gui, iced) compiles in the lamco-rdp-server-gui binary, not in this library. With it
++// here, this crate's compile peaked at 3.4 GiB in rustc's front end, more than RPM Fusion's
++// ppc64le builders have free. See src/gui/main.rs.
+ 
+ /// HTTP metrics server (Prometheus + /health). Requires the `metrics-server` feature.
+ #[cfg(feature = "metrics-server")]
+-- 
+2.47.3
+
